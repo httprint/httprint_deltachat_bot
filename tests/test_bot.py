@@ -341,7 +341,7 @@ class BotTests(unittest.TestCase):
             rpc.process.stdout.close()
             rpc.process.stderr.close()
 
-    def test_message_deleted_before_upload_with_open_attachment(self):
+    def test_attachment_reply_quotes_message_before_deletion(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "file.pdf"
             path.write_bytes(b"file")
@@ -360,12 +360,73 @@ class BotTests(unittest.TestCase):
             account.delete_messages.side_effect = lambda _: path.unlink()
             bot = HttprintDeltaChatBot("http://example.test", directory)
             bot.httprint.upload = Mock(side_effect=lambda _, file, __: file.read().decode())
+            chat.send_message.side_effect = lambda **kwargs: self.assertTrue(path.exists())
             bot.handle_message(account, 1)
             account.delete_messages.assert_called_once_with([message])
             self.assertEqual(bot.httprint.upload.call_args.args[0], "original.pdf")
             self.assertEqual(bot.httprint.upload.call_args.args[2], "a4")
-            chat.send_text.assert_called_once_with("file")
+            chat.send_message.assert_called_once_with(text="file", quoted_msg=1)
             self.assertFalse(path.exists())
+
+    def test_missing_attachment_error_quotes_message_before_deletion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chat = Mock()
+            message = Mock()
+            message.get_snapshot.return_value = SimpleNamespace(
+                from_id=99, is_bot=False, is_info=False,
+                sender=SimpleNamespace(get_snapshot=lambda: SimpleNamespace(
+                    address="test@example.test", display_name=""
+                )), chat=chat, text="", file=str(Path(directory) / "missing"),
+                file_name="missing",
+            )
+            account = Mock()
+            account.get_message_by_id.return_value = message
+            chat.send_message.side_effect = lambda **kwargs: account.delete_messages.assert_not_called()
+            bot = HttprintDeltaChatBot("http://example.test", directory)
+            bot.handle_message(account, 1)
+            chat.send_message.assert_called_once_with(
+                text="🛑 An error occurred while downloading or uploading the "
+                "attachment. Please try again later.",
+                quoted_msg=1,
+            )
+            account.delete_messages.assert_called_once_with([message])
+
+    def test_attachment_is_deleted_if_reply_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "file.pdf"
+            path.write_bytes(b"file")
+            chat = Mock()
+            chat.send_message.side_effect = RuntimeError("send failed")
+            message = Mock()
+            message.get_snapshot.return_value = SimpleNamespace(
+                from_id=99, is_bot=False, is_info=False,
+                sender=SimpleNamespace(get_snapshot=lambda: SimpleNamespace(
+                    address="test@example.test", display_name=""
+                )), chat=chat, text="", file=str(path), file_name="file.pdf",
+            )
+            account = Mock()
+            account.get_message_by_id.return_value = message
+            bot = HttprintDeltaChatBot("http://example.test", directory)
+            bot.httprint.upload = Mock(return_value="done")
+            with self.assertRaisesRegex(RuntimeError, "send failed"):
+                bot.handle_message(account, 1)
+            account.delete_messages.assert_called_once_with([message])
+
+    def test_real_delta_chat_quote_survives_original_deletion(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
+            with patch.dict(os.environ, {"PATH": path}), Rpc(accounts_dir=directory) as rpc:
+                account = DeltaChat(rpc).add_account()
+                account.add_pseudo_transport("bot@example.org")
+                account.set_config("configured_addr", "bot@example.org")
+                chat = account.self_contact.create_chat()
+                original = chat.send_text("original")
+                reply = chat.send_message(text="reply", quoted_msg=original.id)
+                account.delete_messages([original])
+                self.assertEqual(reply.get_snapshot().quote["text"], "original")
+            rpc.process.wait(timeout=10)
+            rpc.process.stdout.close()
+            rpc.process.stderr.close()
 
     def test_attachment_uses_blob_name_when_filename_is_missing(self):
         for filename in (None, ""):
@@ -465,7 +526,7 @@ class BotTests(unittest.TestCase):
             ])
             self.assertEqual(account.delete_messages.call_count, 2)
 
-    def test_deletion_failure_aborts_upload(self):
+    def test_deletion_failure_is_reported_after_reply(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "file.pdf"
             path.write_bytes(b"file")
@@ -484,7 +545,8 @@ class BotTests(unittest.TestCase):
             with self.assertLogs("app", level="ERROR"):
                 with self.assertRaises(JsonRpcError):
                     bot.handle_message(account, 1)
-            bot.httprint.upload.assert_not_called()
+            bot.httprint.upload.assert_called_once()
+            message.get_snapshot.return_value.chat.send_message.assert_called_once()
 
 
 class HttprintTests(unittest.TestCase):

@@ -263,26 +263,27 @@ class HttprintDeltaChatBot:
             logger.info("Message received from %s", sender_from)
             return
 
-        filename = snapshot.file_name or Path(snapshot.file).name
         try:
-            file_data = open(snapshot.file, "rb")
-        except OSError as error:
+            filename = snapshot.file_name or Path(snapshot.file).name
+            try:
+                file_data = open(snapshot.file, "rb")
+            except OSError as error:
+                logger.info("Message received from %s", sender_from)
+                logger.warning("Upload failed: %s", error)
+                reply = (
+                    "🛑 An error occurred while downloading or uploading the "
+                    "attachment. Please try again later."
+                )
+            else:
+                with file_data:
+                    logger.info("Message received from %s", sender_from)
+                    logger.info("Attachment %s received", filename)
+                    reply = self.httprint.upload(filename, file_data, text)
+            sent = chat.send_message(text=reply, quoted_msg=msg_id)
+            logger.info("%s", reply)
+            return sent
+        finally:
             self.delete_message(account, message, msg_id)
-            logger.info("Message received from %s", sender_from)
-            logger.warning("Upload failed: %s", error)
-            return chat.send_text(
-                "🛑 An error occurred while downloading or uploading the "
-                "attachment. Please try again later."
-            )
-
-        with file_data:
-            self.delete_message(account, message, msg_id)
-            logger.info("Message received from %s", sender_from)
-            logger.info("Attachment %s received", filename)
-            reply = self.httprint.upload(filename, file_data, text)
-        sent = chat.send_text(reply)
-        logger.info("%s", reply)
-        return sent
 
     @staticmethod
     def delete_message(account, message, msg_id: int) -> None:
