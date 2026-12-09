@@ -172,7 +172,10 @@ class BotTests(unittest.TestCase):
             account.get_config.return_value = "HTTPrint"
             bot = HttprintDeltaChatBot("http://example.test", directory)
             bot.configure_profile(account)
-            account.set_avatar.assert_not_called()
+            fallback_icon = Path(__file__).resolve().parents[1] / "app" / "httprint.png"
+            self.assertTrue(fallback_icon.is_file())
+            account.set_avatar.assert_called_once_with(str(fallback_icon))
+            account.set_avatar.reset_mock()
             default_icon.write_bytes(b"first")
             bot.configure_profile(account)
             account.set_avatar.assert_called_once_with(str(default_icon))

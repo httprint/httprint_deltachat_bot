@@ -153,10 +153,11 @@ class HttprintDeltaChatBot:
         data_dir = self.accounts_dir.resolve()
         icon = data_dir / (self.bot_icon or "icon.png")
         if not self.bot_icon and not icon.exists() and not icon.is_symlink():
-            return
-        icon = icon.resolve(strict=True)
-        if not icon.is_relative_to(data_dir):
-            raise ValueError("BOT_ICON must be inside the data directory")
+            icon = (Path(__file__).resolve().parent / "httprint.png").resolve(strict=True)
+        else:
+            icon = icon.resolve(strict=True)
+            if not icon.is_relative_to(data_dir):
+                raise ValueError("BOT_ICON must be inside the data directory")
         if not icon.is_file():
             raise ValueError("BOT_ICON must point to an image file")
         account.set_avatar(str(icon))
